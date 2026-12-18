@@ -14,8 +14,9 @@ namespace TokeIME
         public bool BlockCtrlShift { get; set; }
         public bool BlockAltShift { get; set; }
         public bool BlockCtrlSpace { get; set; }
-        public bool BlockWinSpace { get; set; }
-        public bool BlockCapsLock { get; set; }
+        public bool RemapCapsLock { get; set; }
+        public int RemapCapsLockVirtualKey { get; set; }
+        public List<KeySwapDefinition> KeySwaps { get; set; }
         public bool StartWithWindows { get; set; }
         public List<string> Processes { get; set; }
         public List<HotkeyDefinition> CustomHotkeys { get; set; }
@@ -27,8 +28,9 @@ namespace TokeIME
             BlockCtrlShift = true;
             BlockAltShift = true;
             BlockCtrlSpace = true;
-            BlockWinSpace = true;
-            BlockCapsLock = true;
+            RemapCapsLock = false;
+            RemapCapsLockVirtualKey = CapsLockSwapKeys.DefaultVirtualKey;
+            KeySwaps = new List<KeySwapDefinition>();
             StartWithWindows = false;
             Processes = new List<string>();
             CustomHotkeys = new List<HotkeyDefinition>();
@@ -104,8 +106,23 @@ namespace TokeIME
             copy.BlockCtrlShift = BlockCtrlShift;
             copy.BlockAltShift = BlockAltShift;
             copy.BlockCtrlSpace = BlockCtrlSpace;
-            copy.BlockWinSpace = BlockWinSpace;
-            copy.BlockCapsLock = BlockCapsLock;
+            copy.RemapCapsLock = RemapCapsLock;
+            copy.RemapCapsLockVirtualKey = RemapCapsLockVirtualKey;
+            copy.KeySwaps = new List<KeySwapDefinition>();
+            if (KeySwaps != null)
+            {
+                foreach (KeySwapDefinition swap in KeySwaps)
+                {
+                    if (swap != null)
+                    {
+                        copy.KeySwaps.Add(new KeySwapDefinition
+                        {
+                            SourceVirtualKey = swap.SourceVirtualKey,
+                            TargetVirtualKey = swap.TargetVirtualKey
+                        });
+                    }
+                }
+            }
             copy.StartWithWindows = StartWithWindows;
             copy.Processes = new List<string>(Processes);
             copy.CustomHotkeys = new List<HotkeyDefinition>();
@@ -268,6 +285,54 @@ namespace TokeIME
                 }
             }
             CustomHotkeys = normalizedHotkeys;
+            List<KeySwapDefinition> normalizedSwaps = new List<KeySwapDefinition>();
+            List<int> usedSwapKeys = new List<int>();
+            if (KeySwaps != null)
+            {
+                for (int index = 0; index < KeySwaps.Count; index++)
+                {
+                    KeySwapDefinition swap = KeySwaps[index];
+                    if (swap == null ||
+                        !CapsLockSwapKeys.IsAllowedSwapSource(swap.SourceVirtualKey) ||
+                        !CapsLockSwapKeys.IsAllowedSwapTarget(swap.TargetVirtualKey) ||
+                        swap.SourceVirtualKey == swap.TargetVirtualKey ||
+                        usedSwapKeys.Contains(swap.SourceVirtualKey) ||
+                        usedSwapKeys.Contains(swap.TargetVirtualKey))
+                    {
+                        continue;
+                    }
+
+                    normalizedSwaps.Add(new KeySwapDefinition
+                    {
+                        SourceVirtualKey = swap.SourceVirtualKey,
+                        TargetVirtualKey = swap.TargetVirtualKey
+                    });
+                    usedSwapKeys.Add(swap.SourceVirtualKey);
+                    usedSwapKeys.Add(swap.TargetVirtualKey);
+                }
+            }
+
+            // Migrate the previous single Caps Lock swap setting into the pair list.
+            if (RemapCapsLock && CapsLockSwapKeys.IsAllowed(RemapCapsLockVirtualKey))
+            {
+                int targetKey = RemapCapsLockVirtualKey;
+                int sourceKey = CapsLockSwapKeys.CapsLockVirtualKey;
+                if (targetKey != sourceKey &&
+                    !usedSwapKeys.Contains(sourceKey) &&
+                    !usedSwapKeys.Contains(targetKey))
+                {
+                    normalizedSwaps.Add(new KeySwapDefinition
+                    {
+                        SourceVirtualKey = sourceKey,
+                        TargetVirtualKey = targetKey
+                    });
+                    usedSwapKeys.Add(sourceKey);
+                    usedSwapKeys.Add(targetKey);
+                }
+            }
+            RemapCapsLock = false;
+            RemapCapsLockVirtualKey = CapsLockSwapKeys.DefaultVirtualKey;
+            KeySwaps = normalizedSwaps;
         }
 
     }

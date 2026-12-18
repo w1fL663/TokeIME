@@ -18,10 +18,11 @@ namespace TokeIME
         private readonly CheckBox _ctrlShiftCheckBox;
         private readonly CheckBox _altShiftCheckBox;
         private readonly CheckBox _ctrlSpaceCheckBox;
-        private readonly CheckBox _winSpaceCheckBox;
-        private readonly CheckBox _capsLockCheckBox;
         private readonly CheckBox _startupCheckBox;
         private readonly ListBox _customHotkeyList;
+        private readonly Label _swapStatusLabel;
+        private readonly List<CheckBox> _swapOptionCheckBoxes;
+        private bool _updatingSwapSelection;
 
         public AppSettings Result { get; private set; }
 
@@ -67,13 +68,14 @@ namespace TokeIME
         {
             _draft = settings.Clone();
             _saveHandler = saveHandler;
+            _swapOptionCheckBoxes = new List<CheckBox>();
 
             Text = "TokeIME Settings";
             Icon = LoadApplicationIcon();
             ShowIcon = true;
             Font = SystemFonts.MessageBoxFont;
             UiAutoScale.Prepare(this);
-            ClientSize = new Size(624, 732);
+            ClientSize = new Size(624, 760);
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = false;
             MinimizeBox = false;
@@ -141,13 +143,6 @@ namespace TokeIME
             autoAddButton.Click += delegate { SearchForPrograms(SoftwareSearchScope.Running); };
             gamesGroup.Controls.Add(autoAddButton);
 
-            Button globalSearchButton = new Button();
-            globalSearchButton.Text = "Global Search";
-            globalSearchButton.Location = new Point(160, 207);
-            globalSearchButton.Size = new Size(210, 28);
-            globalSearchButton.Click += delegate { SearchForPrograms(SoftwareSearchScope.Global); };
-            gamesGroup.Controls.Add(globalSearchButton);
-
             Button desktopSearchButton = new Button();
             desktopSearchButton.Text = "Desktop Search";
             desktopSearchButton.Location = new Point(382, 207);
@@ -158,7 +153,7 @@ namespace TokeIME
             GroupBox shortcutsGroup = new GroupBox();
             shortcutsGroup.Text = "Shortcut Blocking";
             shortcutsGroup.Location = new Point(12, 296);
-            shortcutsGroup.Size = new Size(600, 270);
+            shortcutsGroup.Size = new Size(600, 174);
             Controls.Add(shortcutsGroup);
 
             _ctrlShiftCheckBox = CreateShortcutCheckBox("Ctrl + Shift", 18, 28, shortcutsGroup);
@@ -167,19 +162,15 @@ namespace TokeIME
             _altShiftCheckBox.Checked = _draft.BlockAltShift;
             _ctrlSpaceCheckBox = CreateShortcutCheckBox("Ctrl + Space", 18, 66, shortcutsGroup);
             _ctrlSpaceCheckBox.Checked = _draft.BlockCtrlSpace;
-            _winSpaceCheckBox = CreateShortcutCheckBox("Win + Space", 308, 66, shortcutsGroup);
-            _winSpaceCheckBox.Checked = _draft.BlockWinSpace;
-            _capsLockCheckBox = CreateShortcutCheckBox("Caps Lock", 18, 104, shortcutsGroup);
-            _capsLockCheckBox.Checked = _draft.BlockCapsLock;
 
             Label customLabel = new Label();
             customLabel.Text = "Custom Shortcuts";
-            customLabel.Location = new Point(18, 143);
-            customLabel.Size = new Size(500, 22);
+            customLabel.Location = new Point(18, 92);
+            customLabel.Size = new Size(396, 20);
             shortcutsGroup.Controls.Add(customLabel);
 
             _customHotkeyList = new ListBox();
-            _customHotkeyList.Location = new Point(18, 166);
+            _customHotkeyList.Location = new Point(18, 114);
             _customHotkeyList.Size = new Size(396, 44);
             _customHotkeyList.IntegralHeight = false;
             _customHotkeyList.HorizontalScrollbar = true;
@@ -216,14 +207,70 @@ namespace TokeIME
 
             Button addCustomButton = new Button();
             addCustomButton.Text = "Add Custom...";
-            addCustomButton.Location = new Point(430, 164);
+            addCustomButton.Location = new Point(430, 114);
             addCustomButton.Size = new Size(152, 27);
             addCustomButton.Click += delegate { AddCustomHotkey(); };
             shortcutsGroup.Controls.Add(addCustomButton);
 
+            GroupBox swapGroup = new GroupBox();
+            swapGroup.Text = "Key Swaps";
+            swapGroup.Location = new Point(12, 482);
+            swapGroup.Size = new Size(600, 112);
+            Controls.Add(swapGroup);
+
+            _swapStatusLabel = new Label();
+            _swapStatusLabel.Location = new Point(18, 22);
+            _swapStatusLabel.Size = new Size(396, 20);
+            swapGroup.Controls.Add(_swapStatusLabel);
+
+            FlowLayoutPanel swapOptionPanel = new FlowLayoutPanel();
+            swapOptionPanel.Location = new Point(18, 46);
+            swapOptionPanel.Size = new Size(562, 58);
+            swapOptionPanel.FlowDirection = FlowDirection.LeftToRight;
+            swapOptionPanel.WrapContents = true;
+            swapGroup.Controls.Add(swapOptionPanel);
+
+            string[] swapLabels = new string[] { "Ctrl", "Alt", "CapsLk", "Tab", "Shift" };
+            int[] swapKeys = new int[]
+            {
+                NativeMethods.VK_LCONTROL,
+                NativeMethods.VK_LMENU,
+                CapsLockSwapKeys.CapsLockVirtualKey,
+                NativeMethods.VK_TAB,
+                NativeMethods.VK_LSHIFT
+            };
+            for (int index = 0; index < swapLabels.Length; index++)
+            {
+                CheckBox swapCheckBox = new CheckBox();
+                swapCheckBox.Text = swapLabels[index];
+                swapCheckBox.Tag = swapKeys[index];
+                swapCheckBox.AutoSize = true;
+                swapCheckBox.Margin = new Padding(0, 2, 14, 2);
+                swapCheckBox.CheckedChanged += SwapOptionCheckedChanged;
+                swapOptionPanel.Controls.Add(swapCheckBox);
+                _swapOptionCheckBoxes.Add(swapCheckBox);
+            }
+
+            Button clearSwapButton = new Button();
+            clearSwapButton.Text = "Clear All";
+            clearSwapButton.Location = new Point(448, 16);
+            clearSwapButton.Size = new Size(120, 27);
+            clearSwapButton.Click += delegate
+            {
+                if (_draft.KeySwaps != null)
+                {
+                    _draft.KeySwaps.Clear();
+                }
+                RefreshSwapOptionChecks();
+            };
+            swapGroup.Controls.Add(clearSwapButton);
+
+            RefreshSwapOptionChecks();
+            UpdateSwapStatusText();
+
             GroupBox otherGroup = new GroupBox();
             otherGroup.Text = "Startup & Alerts";
-            otherGroup.Location = new Point(12, 578);
+            otherGroup.Location = new Point(12, 606);
             otherGroup.Size = new Size(600, 104);
             Controls.Add(otherGroup);
 
@@ -244,14 +291,14 @@ namespace TokeIME
 
             Button saveButton = new Button();
             saveButton.Text = "Save";
-            saveButton.Location = new Point(426, 694);
+            saveButton.Location = new Point(426, 722);
             saveButton.Size = new Size(88, 30);
             saveButton.Click += delegate { SaveSettings(); };
             Controls.Add(saveButton);
 
             Button cancelButton = new Button();
             cancelButton.Text = "Cancel";
-            cancelButton.Location = new Point(520, 694);
+            cancelButton.Location = new Point(520, 722);
             cancelButton.Size = new Size(92, 30);
             cancelButton.DialogResult = DialogResult.Cancel;
             Controls.Add(cancelButton);
@@ -386,6 +433,138 @@ namespace TokeIME
             return hotkeys;
         }
 
+        private KeySwapDefinition FindSwapForSource(int sourceKey)
+        {
+            if (_draft.KeySwaps == null)
+            {
+                return null;
+            }
+
+            for (int index = 0; index < _draft.KeySwaps.Count; index++)
+            {
+                KeySwapDefinition swap = _draft.KeySwaps[index];
+                if (swap != null &&
+                    (swap.SourceVirtualKey == sourceKey || swap.TargetVirtualKey == sourceKey))
+                {
+                    return swap;
+                }
+            }
+            return null;
+        }
+
+        private int GetSwapPartner(int sourceKey)
+        {
+            KeySwapDefinition swap = FindSwapForSource(sourceKey);
+            if (swap == null)
+            {
+                return 0;
+            }
+            return swap.SourceVirtualKey == sourceKey ? swap.TargetVirtualKey : swap.SourceVirtualKey;
+        }
+
+        private void RemoveSwapForSource(int sourceKey)
+        {
+            if (_draft.KeySwaps == null)
+            {
+                _draft.KeySwaps = new List<KeySwapDefinition>();
+                return;
+            }
+
+            for (int index = _draft.KeySwaps.Count - 1; index >= 0; index--)
+            {
+                KeySwapDefinition swap = _draft.KeySwaps[index];
+                if (swap == null ||
+                    swap.SourceVirtualKey == sourceKey ||
+                    swap.TargetVirtualKey == sourceKey)
+                {
+                    _draft.KeySwaps.RemoveAt(index);
+                }
+            }
+        }
+
+        private void SwapOptionCheckedChanged(object sender, EventArgs e)
+        {
+            if (_updatingSwapSelection)
+            {
+                return;
+            }
+
+            CheckBox changed = sender as CheckBox;
+            if (changed == null)
+            {
+                return;
+            }
+
+            int sourceKey = (int)changed.Tag;
+            if (!changed.Checked)
+            {
+                RemoveSwapForSource(sourceKey);
+                RefreshSwapOptionChecks();
+                return;
+            }
+
+            List<int> reservedKeys = new List<int>();
+            if (_draft.KeySwaps != null)
+            {
+                for (int index = 0; index < _draft.KeySwaps.Count; index++)
+                {
+                    KeySwapDefinition swap = _draft.KeySwaps[index];
+                    if (swap != null)
+                    {
+                        reservedKeys.Add(swap.SourceVirtualKey);
+                        reservedKeys.Add(swap.TargetVirtualKey);
+                    }
+                }
+            }
+
+            using (SwapKeyDialog dialog = new SwapKeyDialog(sourceKey, reservedKeys))
+            {
+                if (dialog.ShowDialog(this) == DialogResult.OK)
+                {
+                    RemoveSwapForSource(sourceKey);
+                    if (_draft.KeySwaps == null)
+                    {
+                        _draft.KeySwaps = new List<KeySwapDefinition>();
+                    }
+                    _draft.KeySwaps.Add(new KeySwapDefinition
+                    {
+                        SourceVirtualKey = sourceKey,
+                        TargetVirtualKey = dialog.SelectedVirtualKey
+                    });
+                }
+            }
+            RefreshSwapOptionChecks();
+        }
+
+        private void RefreshSwapOptionChecks()
+        {
+            _updatingSwapSelection = true;
+            try
+            {
+                for (int index = 0; index < _swapOptionCheckBoxes.Count; index++)
+                {
+                    CheckBox box = _swapOptionCheckBoxes[index];
+                    int sourceKey = (int)box.Tag;
+                    int partner = GetSwapPartner(sourceKey);
+                    box.Checked = partner != 0;
+                    string sourceName = CapsLockSwapKeys.GetDisplayName(sourceKey);
+                    box.Text = partner == 0
+                        ? sourceName
+                        : sourceName + " \u2194 " + CapsLockSwapKeys.GetDisplayName(partner);
+                }
+            }
+            finally
+            {
+                _updatingSwapSelection = false;
+            }
+            UpdateSwapStatusText();
+        }
+
+        private void UpdateSwapStatusText()
+        {
+            _swapStatusLabel.Text = "Click a key to set a swap; click it again to clear.";
+        }
+
         private void SaveSettings()
         {
             _draft.AutoLockEnabled = _autoLockCheckBox.Checked;
@@ -393,8 +572,8 @@ namespace TokeIME
             _draft.BlockCtrlShift = _ctrlShiftCheckBox.Checked;
             _draft.BlockAltShift = _altShiftCheckBox.Checked;
             _draft.BlockCtrlSpace = _ctrlSpaceCheckBox.Checked;
-            _draft.BlockWinSpace = _winSpaceCheckBox.Checked;
-            _draft.BlockCapsLock = _capsLockCheckBox.Checked;
+            _draft.RemapCapsLock = false;
+            _draft.RemapCapsLockVirtualKey = CapsLockSwapKeys.DefaultVirtualKey;
             _draft.StartWithWindows = _startupCheckBox.Checked;
 
             List<string> processes = new List<string>();

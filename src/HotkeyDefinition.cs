@@ -30,7 +30,7 @@ namespace TokeIME
         [ScriptIgnore]
         public bool HasModifier
         {
-            get { return Ctrl || Alt || Shift || Win; }
+            get { return Ctrl || Alt || Shift; }
         }
 
         [ScriptIgnore]
@@ -40,7 +40,9 @@ namespace TokeIME
             {
                 return VirtualKey > 0 &&
                        HasModifier &&
-                       !IsModifierKey(VirtualKey);
+                       !Win &&
+                       !IsModifierKey(VirtualKey) &&
+                       !IsFunctionKey(VirtualKey);
             }
         }
 
@@ -72,6 +74,11 @@ namespace TokeIME
                    virtualKey == (int)Keys.RMenu ||
                    virtualKey == (int)Keys.LWin ||
                    virtualKey == (int)Keys.RWin;
+        }
+
+        public static bool IsFunctionKey(int virtualKey)
+        {
+            return virtualKey >= (int)Keys.F1 && virtualKey <= (int)Keys.F24;
         }
 
         public override string ToString()

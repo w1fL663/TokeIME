@@ -7,6 +7,8 @@ namespace TokeIME
 {
     internal sealed class KeyboardLock : IDisposable
     {
+        private const int CapsRemapExtraInfo = 0x544F4B45;
+
         private readonly NativeMethods.LowLevelKeyboardProc _hookCallback;
         private readonly System.Collections.Generic.HashSet<int> _blockedKeys;
         private readonly System.Collections.Generic.List<HotkeyDefinition> _customHotkeys;
@@ -17,13 +19,12 @@ namespace TokeIME
         private bool _blockCtrlShift;
         private bool _blockAltShift;
         private bool _blockCtrlSpace;
-        private bool _blockWinSpace;
-        private bool _blockCapsLock;
-        private bool _customHotkeysUseWin;
         private bool _ctrlDown;
         private bool _shiftDown;
         private bool _altDown;
         private bool _winDown;
+        private readonly System.Collections.Generic.Dictionary<int, int> _swapMap;
+        private readonly System.Collections.Generic.Dictionary<int, int> _swapDown;
 
 
         public KeyboardLock()
@@ -31,6 +32,8 @@ namespace TokeIME
             _hookCallback = HookCallback;
             _blockedKeys = new System.Collections.Generic.HashSet<int>();
             _customHotkeys = new System.Collections.Generic.List<HotkeyDefinition>();
+            _swapMap = new System.Collections.Generic.Dictionary<int, int>();
+            _swapDown = new System.Collections.Generic.Dictionary<int, int>();
         }
 
         public bool IsLocked
@@ -61,11 +64,39 @@ namespace TokeIME
             _blockCtrlShift = settings.BlockCtrlShift;
             _blockAltShift = settings.BlockAltShift;
             _blockCtrlSpace = settings.BlockCtrlSpace;
-            _blockWinSpace = settings.BlockWinSpace;
-            _blockCapsLock = settings.BlockCapsLock;
+            System.Collections.Generic.Dictionary<int, int> newSwapMap =
+                new System.Collections.Generic.Dictionary<int, int>();
+            if (settings.KeySwaps != null)
+            {
+                for (int index = 0; index < settings.KeySwaps.Count; index++)
+                {
+                    KeySwapDefinition swap = settings.KeySwaps[index];
+                    if (swap == null ||
+                        !CapsLockSwapKeys.IsAllowedSwapSource(swap.SourceVirtualKey) ||
+                        !CapsLockSwapKeys.IsAllowedSwapTarget(swap.TargetVirtualKey) ||
+                        swap.SourceVirtualKey == swap.TargetVirtualKey ||
+                        newSwapMap.ContainsKey(swap.SourceVirtualKey) ||
+                        newSwapMap.ContainsKey(swap.TargetVirtualKey))
+                    {
+                        continue;
+                    }
+
+                    newSwapMap[swap.SourceVirtualKey] = swap.TargetVirtualKey;
+                    newSwapMap[swap.TargetVirtualKey] = swap.SourceVirtualKey;
+                }
+            }
+
+            if (!SwapMapsEqual(_swapMap, newSwapMap))
+            {
+                ReleaseRemappedKeys();
+                _swapMap.Clear();
+                foreach (System.Collections.Generic.KeyValuePair<int, int> pair in newSwapMap)
+                {
+                    _swapMap.Add(pair.Key, pair.Value);
+                }
+            }
 
             _customHotkeys.Clear();
-            _customHotkeysUseWin = false;
             if (settings.CustomHotkeys != null)
             {
                 for (int index = 0; index < settings.CustomHotkeys.Count; index++)
@@ -77,10 +108,6 @@ namespace TokeIME
                     }
 
                     _customHotkeys.Add(hotkey.Clone());
-                    if (hotkey.Win)
-                    {
-                        _customHotkeysUseWin = true;
-                    }
                 }
             }
         }
@@ -116,11 +143,38 @@ namespace TokeIME
                             lParam,
                             typeof(NativeMethods.KbdLlHookStruct));
 
+                    if (data.dwExtraInfo == new IntPtr(CapsRemapExtraInfo))
+                    {
+                        return NativeMethods.CallNextHookEx(_hookHandle, nCode, wParam, lParam);
+                    }
+
                     int virtualKey = (int)data.vkCode;
                     bool keyDown = wParam == (IntPtr)NativeMethods.WM_KEYDOWN ||
                                    wParam == (IntPtr)NativeMethods.WM_SYSKEYDOWN;
                     bool keyUp = wParam == (IntPtr)NativeMethods.WM_KEYUP ||
                                  wParam == (IntPtr)NativeMethods.WM_SYSKEYUP;
+
+                    int remapTarget;
+                    if ((keyDown || keyUp) && _swapMap.TryGetValue(virtualKey, out remapTarget))
+                    {
+                        if (keyDown)
+                        {
+                            if (!_swapDown.ContainsKey(virtualKey))
+                            {
+                                _swapDown.Add(virtualKey, remapTarget);
+                                UpdateModifierState(remapTarget, true, false);
+                                SendSyntheticKey(remapTarget, true);
+                            }
+                        }
+                        else if (_swapDown.ContainsKey(virtualKey))
+                        {
+                            _swapDown.Remove(virtualKey);
+                            UpdateModifierState(remapTarget, false, true);
+                            SendSyntheticKey(remapTarget, false);
+                        }
+
+                        return (IntPtr)1;
+                    }
 
                     UpdateModifierState(virtualKey, keyDown, keyUp);
 
@@ -140,33 +194,11 @@ namespace TokeIME
 
         private bool ShouldBlock(int virtualKey, bool keyDown)
         {
-            if (_blockCapsLock && virtualKey == NativeMethods.VK_CAPITAL)
-            {
-                if (keyDown)
-                {
-                    _blockedKeys.Add(virtualKey);
-                }
-                else
-                {
-                    _blockedKeys.Remove(virtualKey);
-                }
-                return true;
-            }
-
             if (_blockedKeys.Contains(virtualKey))
             {
                 if (!keyDown)
                 {
                     _blockedKeys.Remove(virtualKey);
-                }
-                return true;
-            }
-
-            if (_customHotkeysUseWin && (virtualKey == NativeMethods.VK_LWIN || virtualKey == NativeMethods.VK_RWIN))
-            {
-                if (keyDown)
-                {
-                    _blockedKeys.Add(virtualKey);
                 }
                 return true;
             }
@@ -182,8 +214,6 @@ namespace TokeIME
 
             bool ctrlDown = NativeMethods.IsKeyDown(NativeMethods.VK_CONTROL);
             bool altDown = NativeMethods.IsKeyDown(NativeMethods.VK_MENU);
-            bool winDown = NativeMethods.IsKeyDown(NativeMethods.VK_LWIN) ||
-                           NativeMethods.IsKeyDown(NativeMethods.VK_RWIN);
 
             bool block = false;
             if (_blockCtrlShift && ctrlDown && IsShiftKey(virtualKey))
@@ -195,10 +225,6 @@ namespace TokeIME
                 block = true;
             }
             else if (_blockCtrlSpace && ctrlDown && virtualKey == NativeMethods.VK_SPACE)
-            {
-                block = true;
-            }
-            else if (_blockWinSpace && winDown && virtualKey == NativeMethods.VK_SPACE)
             {
                 block = true;
             }
@@ -276,6 +302,65 @@ namespace TokeIME
                    virtualKey == NativeMethods.VK_RSHIFT;
         }
 
+        private void SendSyntheticKey(int targetVirtualKey, bool keyDown)
+        {
+            try
+            {
+                byte virtualKey = (byte)targetVirtualKey;
+                byte scanCode = (byte)NativeMethods.MapVirtualKey((uint)targetVirtualKey, 0);
+                uint flags = keyDown ? 0u : NativeMethods.KEYEVENTF_KEYUP;
+                NativeMethods.keybd_event(virtualKey, scanCode, flags, new UIntPtr((uint)CapsRemapExtraInfo));
+            }
+            catch
+            {
+            }
+        }
+
+        private void ReleaseRemappedKeys()
+        {
+            if (_swapDown.Count == 0)
+            {
+                return;
+            }
+
+            System.Collections.Generic.List<int> activeKeys =
+                new System.Collections.Generic.List<int>(_swapDown.Keys);
+            for (int index = 0; index < activeKeys.Count; index++)
+            {
+                int sourceKey = activeKeys[index];
+                int targetKey;
+                if (!_swapDown.TryGetValue(sourceKey, out targetKey))
+                {
+                    continue;
+                }
+
+                _swapDown.Remove(sourceKey);
+                UpdateModifierState(targetKey, false, true);
+                SendSyntheticKey(targetKey, false);
+            }
+        }
+
+        private static bool SwapMapsEqual(
+            System.Collections.Generic.Dictionary<int, int> first,
+            System.Collections.Generic.Dictionary<int, int> second)
+        {
+            if (first.Count != second.Count)
+            {
+                return false;
+            }
+
+            foreach (System.Collections.Generic.KeyValuePair<int, int> pair in first)
+            {
+                int value;
+                if (!second.TryGetValue(pair.Key, out value) || value != pair.Value)
+                {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
         public void Dispose()
         {
             if (_disposed)
@@ -286,6 +371,7 @@ namespace TokeIME
             _disposed = true;
             _isLocked = false;
             _blockedKeys.Clear();
+            ReleaseRemappedKeys();
 
             if (_hookHandle != IntPtr.Zero)
             {

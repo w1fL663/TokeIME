@@ -13,6 +13,11 @@ namespace TokeIME
             bool createdNew;
             using (Mutex mutex = new Mutex(true, @"Local\TokeIME.SingleInstance", out createdNew))
             {
+                if (!createdNew && HasArgument(args, ElevationHelper.RestartElevatedArgument))
+                {
+                    createdNew = WaitForMutexHandoff(mutex);
+                }
+
                 if (!createdNew)
                 {
                     try
@@ -68,6 +73,27 @@ namespace TokeIME
                 }
             }
         }
+        private static bool WaitForMutexHandoff(Mutex mutex)
+        {
+            DateTime deadline = DateTime.UtcNow.AddSeconds(15);
+            while (DateTime.UtcNow < deadline)
+            {
+                try
+                {
+                    if (mutex.WaitOne(250))
+                    {
+                        return true;
+                    }
+                }
+                catch (AbandonedMutexException)
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
         private static bool HasArgument(string[] args, string expected)
         {
             if (args == null)

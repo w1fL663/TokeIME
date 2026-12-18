@@ -11,7 +11,6 @@ namespace TokeIME
         private readonly CheckBox _ctrlCheckBox;
         private readonly CheckBox _altCheckBox;
         private readonly CheckBox _shiftCheckBox;
-        private readonly CheckBox _winCheckBox;
         private readonly Button _keyCaptureButton;
         private readonly Label _previewLabel;
         private int _capturedVirtualKey;
@@ -58,7 +57,6 @@ namespace TokeIME
             _ctrlCheckBox = CreateModifierCheckBox("Ctrl", 20);
             _altCheckBox = CreateModifierCheckBox("Alt", 110);
             _shiftCheckBox = CreateModifierCheckBox("Shift", 200);
-            _winCheckBox = CreateModifierCheckBox("Win", 290);
 
             Label keyLabel = new Label();
             keyLabel.Text = "Main Key";
@@ -105,7 +103,6 @@ namespace TokeIME
             _ctrlCheckBox.CheckedChanged += delegate { UpdatePreview(); };
             _altCheckBox.CheckedChanged += delegate { UpdatePreview(); };
             _shiftCheckBox.CheckedChanged += delegate { UpdatePreview(); };
-            _winCheckBox.CheckedChanged += delegate { UpdatePreview(); };
 
             AcceptButton = addButton;
             CancelButton = cancelButton;
@@ -150,6 +147,14 @@ namespace TokeIME
                 return;
             }
 
+            if (HotkeyDefinition.IsFunctionKey((int)key))
+            {
+                _capturedVirtualKey = 0;
+                _keyCaptureButton.Text = "F keys are not supported";
+                _previewLabel.Text = string.Empty;
+                return;
+            }
+
             _capturedVirtualKey = (int)key;
             _keyCaptureButton.Text = HotkeyFormatter.GetKeyName(_capturedVirtualKey);
             UpdatePreview();
@@ -167,15 +172,15 @@ namespace TokeIME
                 _ctrlCheckBox.Checked,
                 _altCheckBox.Checked,
                 _shiftCheckBox.Checked,
-                _winCheckBox.Checked,
+                false,
                 _capturedVirtualKey);
         }
 
         private void Confirm()
         {
-            if (!_ctrlCheckBox.Checked && !_altCheckBox.Checked && !_shiftCheckBox.Checked && !_winCheckBox.Checked)
+            if (!_ctrlCheckBox.Checked && !_altCheckBox.Checked && !_shiftCheckBox.Checked)
             {
-                MessageBox.Show("Select at least one modifier: Ctrl, Alt, Shift, or Win.", "TokeIME", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                MessageBox.Show("Select at least one modifier: Ctrl, Alt, or Shift.", "TokeIME", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return;
             }
             if (_capturedVirtualKey == 0)
@@ -188,7 +193,7 @@ namespace TokeIME
                 _ctrlCheckBox.Checked,
                 _altCheckBox.Checked,
                 _shiftCheckBox.Checked,
-                _winCheckBox.Checked,
+                false,
                 _capturedVirtualKey);
 
             foreach (HotkeyDefinition existing in _existingHotkeys)

@@ -46,6 +46,7 @@
     <Compile Include="AssemblyInfo.cs" />
     <Compile Include="AutoAddPromptForm.cs" />
     <Compile Include="CustomHotkeyDialog.cs" />
+    <Compile Include="ElevationHelper.cs" />
     <Compile Include="HotkeyDefinition.cs" />
     <Compile Include="KeyboardLock.cs" />
     <Compile Include="NativeMethods.cs" />
@@ -53,6 +54,8 @@
     <Compile Include="Program.cs" />
     <Compile Include="SettingsForm.cs" />
     <Compile Include="StartupManager.cs" />
+    <Compile Include="SwapKeyCatalog.cs" />
+    <Compile Include="SwapKeyDialog.cs" />
     <Compile Include="ToastForm.cs" />
     <Compile Include="TrayApplication.cs" />
   </ItemGroup>

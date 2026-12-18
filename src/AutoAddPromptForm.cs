@@ -136,6 +136,12 @@ namespace TokeIME
             ownsIcon = false;
             if (!string.IsNullOrWhiteSpace(executablePath) && File.Exists(executablePath))
             {
+                Icon loadedIcon = IconLoader.Load(executablePath, 0);
+                if (loadedIcon != null)
+                {
+                    ownsIcon = true;
+                    return loadedIcon;
+                }
                 try
                 {
                     Icon icon = Icon.ExtractAssociatedIcon(executablePath);

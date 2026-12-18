@@ -33,6 +33,8 @@ namespace TokeIME
         private bool _settingsOpen;
         private bool _menuOpen;
         private bool _disposed;
+        private NativeMethods.WinEventDelegate _foregroundWinEventCallback;
+        private IntPtr _foregroundWinEventHook;
 
         public TrayApplication(bool openSettingsOnStart)
         {
@@ -64,6 +66,10 @@ namespace TokeIME
             ToolStripMenuItem openConfigItem = new ToolStripMenuItem("Open Config File");
             openConfigItem.Click += delegate { OpenConfigFile(); };
 
+            ToolStripMenuItem restartAsAdminItem = new ToolStripMenuItem("Restart as Administrator...");
+            restartAsAdminItem.Visible = !ElevationHelper.IsElevated();
+            restartAsAdminItem.Click += delegate { RestartAsAdministrator(); };
+
             ToolStripMenuItem exitItem = new ToolStripMenuItem("Exit");
             exitItem.Click += delegate { ExitApplication(); };
 
@@ -71,6 +77,7 @@ namespace TokeIME
             _menu.Items.Add(new ToolStripSeparator());
             _menu.Items.Add(_effectEnabledItem);
             _menu.Items.Add(settingsItem);
+            _menu.Items.Add(restartAsAdminItem);
             _menu.Items.Add(openConfigItem);
             _menu.Items.Add(new ToolStripSeparator());
             _menu.Items.Add(exitItem);
@@ -103,6 +110,22 @@ namespace TokeIME
             }
 
             _keyboardLock.Install();
+            _foregroundWinEventCallback = ForegroundWinEventCallback;
+            try
+            {
+                _foregroundWinEventHook = NativeMethods.SetWinEventHook(
+                    NativeMethods.EVENT_SYSTEM_FOREGROUND,
+                    NativeMethods.EVENT_SYSTEM_FOREGROUND,
+                    IntPtr.Zero,
+                    _foregroundWinEventCallback,
+                    0,
+                    0,
+                    NativeMethods.WINEVENT_OUTOFCONTEXT);
+            }
+            catch
+            {
+                _foregroundWinEventHook = IntPtr.Zero;
+            }
             _foregroundTimer.Start();
             RefreshLockState();
         }
@@ -116,7 +139,29 @@ namespace TokeIME
                 return;
             }
 
-            if (_menuOpen)
+            RefreshForegroundState();
+        }
+
+        private void ForegroundWinEventCallback(
+            IntPtr hWinEventHook,
+            uint eventType,
+            IntPtr hwnd,
+            int idObject,
+            int idChild,
+            uint dwEventThread,
+            uint dwmsEventTime)
+        {
+            if (eventType != NativeMethods.EVENT_SYSTEM_FOREGROUND || _disposed)
+            {
+                return;
+            }
+
+            RefreshForegroundState();
+        }
+
+        private void RefreshForegroundState()
+        {
+            if (_disposed || _menuOpen)
             {
                 return;
             }
@@ -488,6 +533,26 @@ namespace TokeIME
         }
 
 
+        private void RestartAsAdministrator()
+        {
+            if (_settingsOpen)
+            {
+                MessageBox.Show(
+                    "Close the Settings window before restarting as administrator.",
+                    "TokeIME",
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Information);
+                return;
+            }
+
+            if (!ElevationHelper.RestartElevated())
+            {
+                return;
+            }
+
+            ExitApplication();
+        }
+
         private void ExitApplication()
         {
             Dispose();
@@ -535,6 +600,12 @@ namespace TokeIME
             {
                 _disposed = true;
 
+                if (_foregroundWinEventHook != IntPtr.Zero)
+                {
+                    NativeMethods.UnhookWinEvent(_foregroundWinEventHook);
+                    _foregroundWinEventHook = IntPtr.Zero;
+                }
+                _foregroundWinEventCallback = null;
                 if (_autoAddPrompt != null && !_autoAddPrompt.IsDisposed)
                 {
                     _autoAddPrompt.Close();

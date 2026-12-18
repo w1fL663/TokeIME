@@ -18,7 +18,6 @@ namespace TokeIME
 {
     internal enum SoftwareSearchScope
     {
-        Global,
         Desktop,
         Running
     }
@@ -56,7 +55,7 @@ namespace TokeIME
 
             Text = _scope == SoftwareSearchScope.Desktop
                 ? "Desktop Search"
-                : (_scope == SoftwareSearchScope.Running ? "Add Running" : "Global Search");
+                : "Add Running";
             Font = SystemFonts.MessageBoxFont;
             UiAutoScale.Prepare(this);
             ClientSize = new Size(780, 610);
@@ -69,7 +68,7 @@ namespace TokeIME
             Label titleLabel = new Label();
             titleLabel.Text = _scope == SoftwareSearchScope.Desktop
                 ? "Search Desktop Shortcuts and EXEs"
-                : (_scope == SoftwareSearchScope.Running ? "Select a Running Program" : "Search for a Program to Auto-Lock");
+                : "Select a Running Program";
             titleLabel.Font = new Font(Font.FontFamily, Math.Min(Font.Size + 7F, 24F), FontStyle.Bold, GraphicsUnit.Point);
             titleLabel.Location = new Point(18, 14);
             titleLabel.Size = new Size(500, 34);
@@ -93,10 +92,7 @@ namespace TokeIME
             _searchDebounceTimer.Tick += delegate
             {
                 _searchDebounceTimer.Stop();
-                if (_scope != SoftwareSearchScope.Global || _searchBox.Text.Trim().Length > 0)
-                {
-                    Search();
-                }
+                Search();
             };
             _searchBox.TextChanged += delegate
             {
@@ -220,7 +216,7 @@ namespace TokeIME
             {
                 _searchBox.Focus();
                 _searchBox.SelectAll();
-                if (_scope == SoftwareSearchScope.Global || _scope == SoftwareSearchScope.Desktop)
+                if (_scope == SoftwareSearchScope.Desktop)
                 {
                     EnsureFullDriveIndexStarted();
                     if (!IsFullDriveIndexCompleted())
@@ -228,10 +224,7 @@ namespace TokeIME
                         _indexPollTimer.Start();
                     }
                 }
-                if (_initialQuery.Length > 0 || _scope != SoftwareSearchScope.Global)
-                {
-                    Search();
-                }
+                Search();
             };
             UiAutoScale.Enable(this);
         }
@@ -239,14 +232,6 @@ namespace TokeIME
         private void Search()
         {
             string query = _searchBox.Text.Trim();
-            if (query.Length == 0 && _scope == SoftwareSearchScope.Global)
-            {
-                PopulateResults(new List<SearchResult>());
-                _statusLabel.Text = "Enter a program or game name. Applications from any game launcher are supported.";
-                _statusLabel.ForeColor = Color.DarkOrange;
-                return;
-            }
-
             Cursor previousCursor = Cursor;
             Cursor = Cursors.WaitCursor;
             _searchButton.Enabled = false;
@@ -298,26 +283,9 @@ namespace TokeIME
             {
                 AddDesktopApplications(candidates);
             }
-            else if (scope == SoftwareSearchScope.Running)
-            {
-                AddRunningApplications(candidates);
-            }
             else
             {
                 AddRunningApplications(candidates);
-                AddDesktopApplications(candidates);
-                AddStartMenuApplications(candidates);
-                AddSteamApplications(candidates, query);
-                AddEpicApplications(candidates, query);
-                AddInstalledApplications(candidates, query);
-                AddAppPathApplications(candidates);
-                AddWindowsStoreApplications(candidates, query);
-            }
-
-            if (scope == SoftwareSearchScope.Global &&
-                !HasMatchingCandidate(candidates, query))
-            {
-                AddFullDriveApplications(candidates, query);
             }
 
             AddLauncherMainApplications(candidates);
@@ -327,13 +295,6 @@ namespace TokeIME
             {
                 if (scope != SoftwareSearchScope.Desktop &&
                     IsInstallerOrMaintenanceApplication(candidate))
-                {
-                    continue;
-                }
-
-                if (scope == SoftwareSearchScope.Global &&
-                    (IsBackgroundSearchResult(candidate) ||
-                     IsBuiltInWindowsApplication(candidate)))
                 {
                     continue;
                 }
@@ -528,49 +489,6 @@ namespace TokeIME
             }
             return false;
         }
-        private static void AddStartMenuApplications(Dictionary<string, SearchResult> candidates)
-        {
-            List<string> roots = new List<string>();
-            roots.Add(Environment.GetFolderPath(Environment.SpecialFolder.CommonStartMenu));
-            roots.Add(Environment.GetFolderPath(Environment.SpecialFolder.StartMenu));
-
-            Type shellType = Type.GetTypeFromProgID("WScript.Shell");
-            if (shellType == null)
-            {
-                return;
-            }
-
-            object shell = null;
-            try
-            {
-                shell = Activator.CreateInstance(shellType);
-                foreach (string root in roots)
-                {
-                    if (string.IsNullOrWhiteSpace(root) || !Directory.Exists(root))
-                    {
-                        continue;
-                    }
-
-                    foreach (string shortcutPath in EnumerateFilesSafely(root))
-                    {
-                        string extension = Path.GetExtension(shortcutPath);
-                        if (string.Equals(extension, ".lnk", StringComparison.OrdinalIgnoreCase))
-                        {
-                            AddShortcutCandidate(candidates, shellType, shell, shortcutPath, "Start Menu");
-                        }
-                        else if (string.Equals(extension, ".url", StringComparison.OrdinalIgnoreCase))
-                        {
-                            AddUrlShortcutCandidate(candidates, shortcutPath, "Start Menu");
-                        }
-                    }
-                }
-            }
-            finally
-            {
-                ReleaseComObject(shell);
-            }
-        }
-
         private static void AddShortcutCandidate(
             Dictionary<string, SearchResult> candidates,
             Type shellType,
@@ -595,30 +513,36 @@ namespace TokeIME
                     shortcut,
                     null) as string;
 
-                if (!IsExecutablePath(targetPath))
+                string iconLocation = null;
+                try
                 {
-                    try
-                    {
-                        string iconLocation = shortcut.GetType().InvokeMember(
-                            "IconLocation",
-                            BindingFlags.GetProperty,
-                            null,
-                            shortcut,
-                            null) as string;
-                        string iconPath = CleanExecutablePath(iconLocation);
-                        if (IsExecutablePath(iconPath))
-                        {
-                            targetPath = iconPath;
-                        }
-                    }
-                    catch
-                    {
-                    }
+                    iconLocation = shortcut.GetType().InvokeMember(
+                        "IconLocation",
+                        BindingFlags.GetProperty,
+                        null,
+                        shortcut,
+                        null) as string;
+                }
+                catch
+                {
+                }
+
+                string shortcutIconPath;
+                int shortcutIconIndex;
+                if (!IconLoader.TryParseIconLocation(iconLocation, out shortcutIconPath, out shortcutIconIndex))
+                {
+                    shortcutIconPath = null;
+                    shortcutIconIndex = 0;
+                }
+
+                if (!IsExecutablePath(targetPath) && IsExecutablePath(shortcutIconPath))
+                {
+                    targetPath = shortcutIconPath;
                 }
 
                 if (!IsExecutablePath(targetPath))
                 {
-                    TryResolveShortcutFromIndex(candidates, shortcutPath, source);
+                    TryResolveShortcutFromIndex(candidates, shortcutPath, source, shortcutIconPath, shortcutIconIndex);
                     return;
                 }
 
@@ -627,7 +551,7 @@ namespace TokeIME
                 {
                     return;
                 }
-                AddCandidate(candidates, displayName, targetPath, source, false);
+                AddCandidate(candidates, displayName, targetPath, source, false, false, shortcutIconPath, shortcutIconIndex);
             }
             catch
             {
@@ -636,357 +560,6 @@ namespace TokeIME
             finally
             {
                 ReleaseComObject(shortcut);
-            }
-        }
-
-        private static void AddEpicApplications(Dictionary<string, SearchResult> candidates, string query)
-        {
-            if (NormalizeForSearch(query).Length < 1)
-            {
-                return;
-            }
-
-            JavaScriptSerializer serializer = new JavaScriptSerializer();
-            string programData = Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData);
-            string manifestDirectory = Path.Combine(programData, "Epic", "EpicGamesLauncher", "Data", "Manifests");
-
-            if (Directory.Exists(manifestDirectory))
-            {
-                string[] manifestFiles;
-                try
-                {
-                    manifestFiles = Directory.GetFiles(manifestDirectory, "*.item", SearchOption.TopDirectoryOnly);
-                }
-                catch
-                {
-                    manifestFiles = new string[0];
-                }
-
-                foreach (string manifestFile in manifestFiles)
-                {
-                    try
-                    {
-                        string json = File.ReadAllText(manifestFile);
-                        Dictionary<string, object> data = serializer.Deserialize<Dictionary<string, object>>(json);
-                        if (data == null)
-                        {
-                            continue;
-                        }
-
-                        string displayName = GetJsonString(data, "DisplayName");
-                        string installLocation = GetJsonString(data, "InstallLocation");
-                        string launchExecutable = GetJsonString(data, "LaunchExecutable");
-                        if (string.IsNullOrWhiteSpace(displayName) ||
-                            string.IsNullOrWhiteSpace(installLocation))
-                        {
-                            continue;
-                        }
-
-                        string executablePath = launchExecutable;
-                        if (!string.IsNullOrWhiteSpace(executablePath) && !Path.IsPathRooted(executablePath))
-                        {
-                            executablePath = Path.Combine(installLocation, executablePath);
-                        }
-                        executablePath = CleanExecutablePath(executablePath);
-
-                        if (IsExecutablePath(executablePath))
-                        {
-                            AddCandidate(candidates, displayName, executablePath, "Epic Library", false);
-                        }
-                        else if (Directory.Exists(installLocation))
-                        {
-                            List<SteamExecutableCandidate> executables = FindSteamExecutables(
-                                displayName,
-                                Path.GetFileName(installLocation.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)),
-                                installLocation);
-                            int takeCount = Math.Min(1, executables.Count);
-                            for (int index = 0; index < takeCount; index++)
-                            {
-                                AddCandidate(candidates, displayName, executables[index].ExecutablePath, "Epic Library", false);
-                            }
-                            if (takeCount > 0)
-                            {
-                                }
-                        }
-
-                    }
-                    catch
-                    {
-                    }
-                }
-            }
-
-            string installedFile = Path.Combine(programData, "Epic", "UnrealEngineLauncher", "LauncherInstalled.dat");
-            if (!File.Exists(installedFile))
-            {
-                return;
-            }
-
-            try
-            {
-                string json = File.ReadAllText(installedFile);
-                Dictionary<string, object> data = serializer.Deserialize<Dictionary<string, object>>(json);
-                object[] installations = GetJsonArray(data, "InstallationList");
-                if (installations == null)
-                {
-                    return;
-                }
-
-                foreach (object item in installations)
-                {
-                    Dictionary<string, object> installation = item as Dictionary<string, object>;
-                    if (installation == null)
-                    {
-                        continue;
-                    }
-
-                    string appName = GetJsonString(installation, "AppName");
-                    string installLocation = GetJsonString(installation, "InstallLocation");
-                    if (string.IsNullOrWhiteSpace(appName) ||
-                        string.IsNullOrWhiteSpace(installLocation) ||
-                        !Directory.Exists(installLocation))
-                    {
-                        continue;
-                    }
-
-                    List<SteamExecutableCandidate> executables = FindSteamExecutables(
-                        appName,
-                        Path.GetFileName(installLocation.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)),
-                        installLocation);
-                    if (executables.Count > 0)
-                    {
-                        AddCandidate(candidates, appName, executables[0].ExecutablePath, "Epic Library", false);
-                    }
-                }
-            }
-            catch
-            {
-            }
-        }
-
-        private static void AddInstalledApplications(Dictionary<string, SearchResult> candidates, string query)
-        {
-            if (NormalizeForSearch(query).Length < 1)
-            {
-                return;
-            }
-
-            string[] registryPaths = new string[]
-            {
-                @"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Uninstall",
-                @"HKEY_LOCAL_MACHINE\Software\Microsoft\Windows\CurrentVersion\Uninstall",
-                @"HKEY_LOCAL_MACHINE\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall"
-            };
-
-            foreach (string registryPath in registryPaths)
-            {
-                try
-                {
-                    using (RegistryKey root = RegistryKey.OpenBaseKey(
-                        registryPath.StartsWith("HKEY_CURRENT_USER", StringComparison.OrdinalIgnoreCase)
-                            ? RegistryHive.CurrentUser
-                            : RegistryHive.LocalMachine,
-                        RegistryView.Default))
-                    using (RegistryKey uninstall = root.OpenSubKey(
-                        registryPath.Substring(registryPath.IndexOf('\\') + 1)))
-                    {
-                        if (uninstall == null)
-                        {
-                            continue;
-                        }
-
-                        foreach (string subKeyName in uninstall.GetSubKeyNames())
-                        {
-                            try
-                            {
-                                using (RegistryKey appKey = uninstall.OpenSubKey(subKeyName))
-                                {
-                                    if (appKey == null)
-                                    {
-                                        continue;
-                                    }
-
-                                    string displayName = appKey.GetValue("DisplayName") as string;
-                                    string installLocation = appKey.GetValue("InstallLocation") as string;
-                                    if (string.IsNullOrWhiteSpace(displayName) ||
-                                        IsExcludedUtilityEntry(displayName, installLocation))
-                                    {
-                                        continue;
-                                    }
-
-                                    string uninstallPath = CleanExecutablePath(
-                                        (appKey.GetValue("UninstallString") as string) ??
-                                        (appKey.GetValue("QuietUninstallString") as string));
-                                    string fallbackDirectory = installLocation;
-                                    if ((string.IsNullOrWhiteSpace(fallbackDirectory) || !Directory.Exists(fallbackDirectory)) &&
-                                        IsExecutablePath(uninstallPath))
-                                    {
-                                        fallbackDirectory = Path.GetDirectoryName(uninstallPath);
-                                    }
-
-                                    string executablePath = CleanExecutablePath(appKey.GetValue("DisplayIcon") as string);
-                                    int metadataScore = GetTextMatchScore(displayName, fallbackDirectory, query);
-                                    int executableScore = IsExecutablePath(executablePath)
-                                        ? GetTextMatchScore(Path.GetFileNameWithoutExtension(executablePath), executablePath, query)
-                                        : -1;
-                                    if (metadataScore < 0 && executableScore < 0)
-                                    {
-                                        continue;
-                                    }
-                                    if (IsExecutablePath(executablePath) && !IsExcludedUtilityEntry(displayName, executablePath))
-                                    {
-                                        AddCandidate(candidates, displayName, executablePath, "Installed Programs", false);
-                                        continue;
-                                    }
-
-                                    if (!string.IsNullOrWhiteSpace(fallbackDirectory) && Directory.Exists(fallbackDirectory))
-                                    {
-                                        List<SteamExecutableCandidate> executables = FindSteamExecutables(
-                                            displayName,
-                                            Path.GetFileName(fallbackDirectory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)),
-                                            fallbackDirectory);
-                                        if (executables.Count > 0)
-                                        {
-                                            AddCandidate(candidates, displayName, executables[0].ExecutablePath, "Installed Programs", false);
-                                        }
-                                    }
-                                }
-                            }
-                            catch
-                            {
-                            }
-                        }
-                    }
-                }
-                catch
-                {
-                }
-            }
-        }
-
-        private static string GetJsonString(Dictionary<string, object> data, string key)
-        {
-            if (data == null)
-            {
-                return null;
-            }
-
-            foreach (KeyValuePair<string, object> pair in data)
-            {
-                if (string.Equals(pair.Key, key, StringComparison.OrdinalIgnoreCase))
-                {
-                    return pair.Value as string;
-                }
-            }
-            return null;
-        }
-
-        private static object[] GetJsonArray(Dictionary<string, object> data, string key)
-        {
-            if (data == null)
-            {
-                return null;
-            }
-
-            foreach (KeyValuePair<string, object> pair in data)
-            {
-                if (string.Equals(pair.Key, key, StringComparison.OrdinalIgnoreCase))
-                {
-                    return pair.Value as object[];
-                }
-            }
-            return null;
-        }
-        private static void AddSteamApplications(Dictionary<string, SearchResult> candidates, string query)
-        {
-            string normalizedQuery = NormalizeForSearch(query);
-            if (normalizedQuery.Length < 1)
-            {
-                return;
-            }
-
-            List<string> libraryRoots = FindSteamLibraryRoots();
-
-            foreach (string libraryRoot in libraryRoots)
-            {
-                string steamApps = Path.Combine(libraryRoot, "steamapps");
-                string commonDirectory = Path.Combine(steamApps, "common");
-                if (!Directory.Exists(steamApps) || !Directory.Exists(commonDirectory))
-                {
-                    continue;
-                }
-
-                string[] manifests;
-                try
-                {
-                    manifests = Directory.GetFiles(steamApps, "appmanifest_*.acf", SearchOption.TopDirectoryOnly);
-                }
-                catch
-                {
-                    continue;
-                }
-
-                foreach (string manifestPath in manifests)
-                {
-                    try
-                    {
-                        string manifest = File.ReadAllText(manifestPath);
-                        string gameName = ReadVdfValue(manifest, "name");
-                        string installDirectory = ReadVdfValue(manifest, "installdir");
-                        if (string.IsNullOrWhiteSpace(gameName) || string.IsNullOrWhiteSpace(installDirectory))
-                        {
-                            continue;
-                        }
-
-                        if (gameName.IndexOf("Redistributables", StringComparison.OrdinalIgnoreCase) >= 0)
-                        {
-                            continue;
-                        }
-
-                        string gameDirectory = Path.Combine(commonDirectory, installDirectory);
-                        if (!Directory.Exists(gameDirectory))
-                        {
-                            continue;
-                        }
-
-                        List<SteamExecutableCandidate> executables = FindSteamExecutables(gameName, installDirectory, gameDirectory);
-                        if (executables.Count == 0)
-                        {
-                            continue;
-                        }
-
-                        int takeCount = Math.Min(1, executables.Count);
-                        bool duplicateFileNames = takeCount > 1 &&
-                            string.Equals(
-                                Path.GetFileName(executables[0].ExecutablePath),
-                                Path.GetFileName(executables[1].ExecutablePath),
-                                StringComparison.OrdinalIgnoreCase);
-
-                        for (int index = 0; index < takeCount; index++)
-                        {
-                            SteamExecutableCandidate executable = executables[index];
-                            string displayName = gameName;
-                            if (takeCount > 1)
-                            {
-                                string suffix;
-                                if (duplicateFileNames)
-                                {
-                                    suffix = executable.ExecutablePath.Substring(gameDirectory.Length)
-                                        .TrimStart(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-                                }
-                                else
-                                {
-                                    suffix = Path.GetFileNameWithoutExtension(executable.ExecutablePath);
-                                }
-                                displayName += " - " + suffix;
-                            }
-                            AddCandidate(candidates, displayName, executable.ExecutablePath, "Steam Library", false);
-                        }
-                    }
-                    catch
-                    {
-                    }
-                }
             }
         }
 
@@ -1403,54 +976,6 @@ namespace TokeIME
             }
             return builder.ToString();
         }
-        private static void AddAppPathApplications(Dictionary<string, SearchResult> candidates)
-        {
-            RegistryKey[] roots = new RegistryKey[] { Registry.LocalMachine, Registry.CurrentUser };
-            foreach (RegistryKey root in roots)
-            {
-                try
-                {
-                    using (RegistryKey appPaths = root.OpenSubKey(@"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths"))
-                    {
-                        if (appPaths == null)
-                        {
-                            continue;
-                        }
-
-                        foreach (string subKeyName in appPaths.GetSubKeyNames())
-                        {
-                            try
-                            {
-                                using (RegistryKey appKey = appPaths.OpenSubKey(subKeyName))
-                                {
-                                    if (appKey == null)
-                                    {
-                                        continue;
-                                    }
-
-                                    string rawPath = appKey.GetValue(string.Empty) as string;
-                                    string executablePath = CleanExecutablePath(rawPath);
-                                    if (!IsExecutablePath(executablePath))
-                                    {
-                                        continue;
-                                    }
-
-                                    string displayName = Path.GetFileNameWithoutExtension(subKeyName);
-                                    AddCandidate(candidates, displayName, executablePath, "Windows App Paths", false);
-                                }
-                            }
-                            catch
-                            {
-                            }
-                        }
-                    }
-                }
-                catch
-                {
-                }
-            }
-        }
-
         private static bool IsExcludedUtilityEntry(string displayName, string executablePath)
         {
             string name = (displayName ?? string.Empty).ToLowerInvariant();
@@ -1475,7 +1000,9 @@ namespace TokeIME
             string executablePath,
             string source,
             bool isRunning,
-            bool hasMainWindow = false)
+            bool hasMainWindow = false,
+            string iconPath = null,
+            int iconIndex = 0)
         {
             if (string.IsNullOrWhiteSpace(displayName) || !IsExecutablePath(executablePath))
             {
@@ -1499,6 +1026,11 @@ namespace TokeIME
                 existing.IsRunning = existing.IsRunning || isRunning;
                 existing.HasMainWindow = existing.HasMainWindow || hasMainWindow;
                 existing.AddAlias(normalizedDisplayName);
+                if (string.IsNullOrWhiteSpace(existing.IconPath) && !string.IsNullOrWhiteSpace(iconPath))
+                {
+                    existing.IconPath = iconPath;
+                    existing.IconIndex = iconIndex;
+                }
                 return existing;
             }
 
@@ -1509,29 +1041,15 @@ namespace TokeIME
             result.Source = source;
             result.IsRunning = isRunning;
             result.HasMainWindow = hasMainWindow;
+            if (!string.IsNullOrWhiteSpace(iconPath))
+            {
+                result.IconPath = iconPath;
+                result.IconIndex = iconIndex;
+            }
             result.ApplicationKey = GetApplicationKey(normalizedDisplayName, fullPath);
             result.AddAlias(normalizedDisplayName);
             candidates[fullPath] = result;
             return result;
-        }
-
-        private static bool HasMatchingCandidate(
-            Dictionary<string, SearchResult> candidates,
-            string query)
-        {
-            foreach (SearchResult candidate in candidates.Values)
-            {
-                if (IsBackgroundSearchResult(candidate) ||
-                    IsBuiltInWindowsApplication(candidate))
-                {
-                    continue;
-                }
-                if (GetMatchScore(candidate, query) >= 0)
-                {
-                    return true;
-                }
-            }
-            return false;
         }
 
         private static bool IsInstallerOrMaintenanceApplication(SearchResult result)
@@ -1620,124 +1138,6 @@ namespace TokeIME
             return score;
         }
 
-        private static bool IsBackgroundSearchResult(SearchResult result)
-        {
-            if (result == null)
-            {
-                return true;
-            }
-
-            string fileName = Path.GetFileNameWithoutExtension(result.ProcessName);
-            if (string.Equals(fileName, "store", StringComparison.OrdinalIgnoreCase) ||
-                IsDefinitelyBackgroundName(fileName) ||
-                IsDefinitelyBackgroundName(result.DisplayName) ||
-                IsInstallerOrMaintenanceApplication(result) ||
-                IsHardBackgroundPath(result.ExecutablePath))
-            {
-                return true;
-            }
-            return GetBackgroundRiskScore(result) >= 5;
-        }
-
-        private static int GetBackgroundRiskScore(SearchResult result)
-        {
-            string fileName = Path.GetFileNameWithoutExtension(result.ProcessName);
-            string displayName = result.DisplayName;
-            int score = 0;
-
-            string[] strongWords = new string[]
-            {
-                "helper", "service", "host", "broker", "daemon", "overlay",
-                "renderer", "webview", "cef", "crash", "report", "telemetry",
-                "plugin", "遥测", "日志", "诊断"
-            };
-            string[] weakWords = new string[]
-            {
-                "runtime", "launcher", "utility", "agent", "module", "component",
-                "sdk", "viewer", "monitor", "provider", "updater", "installer",
-                "服务", "宿主", "代理", "插件", "控制中心", "驱动"
-            };
-
-            if (ContainsAnyKeyword(fileName, strongWords))
-            {
-                score += 3;
-            }
-            else if (ContainsAnyKeyword(fileName, weakWords))
-            {
-                score += 3;
-            }
-            if (ContainsAnyKeyword(displayName, strongWords))
-            {
-                score += 2;
-            }
-            else if (ContainsAnyKeyword(displayName, weakWords))
-            {
-                score += 2;
-            }
-
-            if (result.Aliases != null)
-            {
-                foreach (string alias in result.Aliases)
-                {
-                    if (ContainsAnyKeyword(alias, strongWords))
-                    {
-                        score += 2;
-                        break;
-                    }
-                }
-            }
-
-            try
-            {
-                FileVersionInfo version = FileVersionInfo.GetVersionInfo(result.ExecutablePath);
-                string metadata = (version.FileDescription ?? string.Empty) + " " +
-                    (version.ProductName ?? string.Empty) + " " +
-                    (version.InternalName ?? string.Empty);
-                if (ContainsAnyKeyword(metadata, strongWords))
-                {
-                    score += 2;
-                }
-                else if (ContainsAnyKeyword(metadata, weakWords))
-                {
-                    score += 1;
-                }
-            }
-            catch
-            {
-            }
-
-            if (!result.HasMainWindow)
-            {
-                score += 2;
-            }
-            else
-            {
-                score -= 3;
-            }
-            if (IsUserEntrySource(result.Source))
-            {
-                score -= 2;
-            }
-            return score;
-        }
-
-        private static bool ContainsAnyKeyword(string value, string[] keywords)
-        {
-            if (string.IsNullOrWhiteSpace(value))
-            {
-                return false;
-            }
-            string normalized = value.ToLowerInvariant();
-            foreach (string keyword in keywords)
-            {
-                if (normalized.IndexOf(keyword, StringComparison.Ordinal) >= 0)
-                {
-                    return true;
-                }
-            }
-            return false;
-        }
-
         private static bool IsUserEntrySource(string source)
         {
             if (string.IsNullOrWhiteSpace(source))
@@ -1748,55 +1148,6 @@ namespace TokeIME
                 source.IndexOf("start menu", StringComparison.OrdinalIgnoreCase) >= 0 ||
                 source.IndexOf("桌面", StringComparison.Ordinal) >= 0 ||
                 source.IndexOf("开始菜单", StringComparison.Ordinal) >= 0;
-        }
-
-        private static bool IsDefinitelyBackgroundName(string value)
-        {
-            if (string.IsNullOrWhiteSpace(value))
-            {
-                return false;
-            }
-
-            string normalized = value.ToLowerInvariant();
-            string[] names = new string[]
-            {
-                "tabtip", "textinputhost", "applicationframehost", "nahimic",
-                "nvcontainer", "frameview", "presentmon", "faceitclient",
-                "gamingcenter", "controlcenter", "mycontrolcenter", "uniwill",
-                "osdtp", "clicktorun", "wechatappex", "wechatocr", "wechatutility",
-                "wechatplayer", "webwallpaper", "wallpaperui", "translucenttb",
-                "gamebar", "winget", "packagemanager", "msoasb", "officeplus",
-                "flydigi", "msoev", "语言首选项"
-            };
-            foreach (string name in names)
-            {
-                if (normalized.IndexOf(name, StringComparison.Ordinal) >= 0)
-                {
-                    return true;
-                }
-            }
-            return false;
-        }
-
-        private static bool IsHardBackgroundPath(string executablePath)
-        {
-            string path = (executablePath ?? string.Empty).ToLowerInvariant();
-            string[] fragments = new string[]
-            {
-                @"\tencent\wechat\xplugin\", @"\program files\oem\",
-                @"\windowsapps\a-volute.nahimic_", @"\windowsapps\senarytechnologylimited.",
-                @"\windowsapps\appup.intelgraphicsexperience_", @"\windowsapps\controlcenter",
-                @"\flydigi\", @"\nahimic\", @"\microsoft\edgewebview\",
-                @"\microsoft\edgecore\"
-            };
-            foreach (string fragment in fragments)
-            {
-                if (path.IndexOf(fragment, StringComparison.Ordinal) >= 0)
-                {
-                    return true;
-                }
-            }
-            return false;
         }
 
         private static bool ContainsMaintenanceKeyword(string value)
@@ -1822,70 +1173,6 @@ namespace TokeIME
             foreach (string keyword in keywords)
             {
                 if (normalized.IndexOf(keyword, StringComparison.Ordinal) >= 0)
-                {
-                    return true;
-                }
-            }
-            return false;
-        }
-
-        private static bool IsBuiltInWindowsApplication(SearchResult result)
-        {
-            if (result == null)
-            {
-                return true;
-            }
-
-            string path = (result.ExecutablePath ?? string.Empty).ToLowerInvariant();
-            string windowsDirectory = Environment.GetFolderPath(Environment.SpecialFolder.Windows).ToLowerInvariant();
-            if (path.StartsWith(windowsDirectory + Path.DirectorySeparatorChar, StringComparison.Ordinal))
-            {
-                return true;
-            }
-
-            if (path.IndexOf(@"\program files\windowsapps\", StringComparison.Ordinal) >= 0)
-            {
-                int packageStart = path.IndexOf(@"\program files\windowsapps\", StringComparison.Ordinal) +
-                    @"\program files\windowsapps\".Length;
-                int packageEnd = path.IndexOf(Path.DirectorySeparatorChar, packageStart);
-                string packageName = packageEnd > packageStart
-                    ? path.Substring(packageStart, packageEnd - packageStart)
-                    : path.Substring(packageStart);
-                if (packageName.StartsWith("microsoft.", StringComparison.Ordinal) ||
-                    packageName.StartsWith("microsoftcorporationii.", StringComparison.Ordinal) ||
-                    packageName.StartsWith("microsoftwindows.", StringComparison.Ordinal) ||
-                    packageName.StartsWith("msteams_", StringComparison.Ordinal) ||
-                    packageName.StartsWith("clipchamp.", StringComparison.Ordinal))
-                {
-                    return true;
-                }
-            }
-
-            if (path.IndexOf(@"\microsoft\edge\", StringComparison.Ordinal) >= 0 ||
-                path.IndexOf(@"\microsoft\edgecore\", StringComparison.Ordinal) >= 0 ||
-                path.IndexOf(@"\internet explorer\", StringComparison.Ordinal) >= 0 ||
-                path.IndexOf(@"\windows mail\", StringComparison.Ordinal) >= 0 ||
-                path.IndexOf(@"\windows media player\", StringComparison.Ordinal) >= 0 ||
-                path.IndexOf(@"\microsoft\edgewebview\", StringComparison.Ordinal) >= 0 ||
-                path.IndexOf(@"\microsoft\edgecore\", StringComparison.Ordinal) >= 0 ||
-                path.IndexOf(@"\microsoft\copilot", StringComparison.Ordinal) >= 0)
-            {
-                return true;
-            }
-
-            string fileName = Path.GetFileNameWithoutExtension(result.ProcessName).ToLowerInvariant();
-            string[] builtInNames = new string[]
-            {
-                "notepad", "mspaint", "snippingtool", "regedit", "iexplore",
-                "winstore.app", "calculatorapp", "windowscamera", "photos", "soundrec",
-                "time", "weatherstub", "maps", "video.ui", "stickynotesstub",
-                "familyhub", "xboxpcappce", "wt", "pilotshub", "copilotapp",
-                "mscopilot", "msedge", "msedge_proxy", "wab", "wabmig",
-                "wmplayer", "wordpad", "tabtip", "textinputhost", "applicationframehost"
-            };
-            foreach (string builtInName in builtInNames)
-            {
-                if (string.Equals(fileName, builtInName, StringComparison.OrdinalIgnoreCase))
                 {
                     return true;
                 }
@@ -2085,6 +1372,11 @@ namespace TokeIME
             target.IsRunning = target.IsRunning || source.IsRunning;
             target.HasMainWindow = target.HasMainWindow || source.HasMainWindow;
             target.Score = Math.Max(target.Score, source.Score);
+            if (string.IsNullOrWhiteSpace(target.IconPath) && !string.IsNullOrWhiteSpace(source.IconPath))
+            {
+                target.IconPath = source.IconPath;
+                target.IconIndex = source.IconIndex;
+            }
             if (source.Aliases != null)
             {
                 foreach (string alias in source.Aliases)
@@ -2282,6 +1574,62 @@ namespace TokeIME
             _selectButton.Enabled = true;
         }
 
+        private static void DrawResultIcon(Graphics graphics, SearchResult result)
+        {
+            if (!string.IsNullOrWhiteSpace(result.IconPath) && IconLoader.IsRasterImagePath(result.IconPath))
+            {
+                using (Bitmap image = IconLoader.LoadBitmap(result.IconPath))
+                {
+                    if (image != null)
+                    {
+                        graphics.DrawImage(image, new Rectangle(2, 2, 60, 60));
+                        return;
+                    }
+                }
+            }
+
+            Icon icon = null;
+            bool disposeIcon = false;
+            try
+            {
+                if (!string.IsNullOrWhiteSpace(result.IconPath))
+                {
+                    icon = IconLoader.Load(result.IconPath, result.IconIndex);
+                    disposeIcon = icon != null;
+                }
+                if (icon == null)
+                {
+                    icon = IconLoader.Load(result.ExecutablePath, 0);
+                    disposeIcon = icon != null;
+                }
+                if (icon == null)
+                {
+                    icon = Icon.ExtractAssociatedIcon(result.ExecutablePath);
+                    disposeIcon = icon != null;
+                }
+            }
+            catch
+            {
+            }
+
+            if (icon == null)
+            {
+                icon = SystemIcons.Application;
+            }
+
+            try
+            {
+                graphics.DrawIcon(icon, new Rectangle(2, 2, 60, 60));
+            }
+            finally
+            {
+                if (disposeIcon && icon != null)
+                {
+                    icon.Dispose();
+                }
+            }
+        }
+
         private static Bitmap CreateIconBitmap(SearchResult result)
         {
             Bitmap bitmap = new Bitmap(64, 64, PixelFormat.Format32bppArgb);
@@ -2291,33 +1639,7 @@ namespace TokeIME
                 graphics.InterpolationMode = InterpolationMode.HighQualityBicubic;
                 graphics.Clear(Color.Transparent);
 
-                Icon icon = null;
-                bool disposeIcon = false;
-                try
-                {
-                    icon = Icon.ExtractAssociatedIcon(result.ExecutablePath);
-                    disposeIcon = icon != null;
-                }
-                catch
-                {
-                }
-
-                if (icon == null)
-                {
-                    icon = SystemIcons.Application;
-                }
-
-                try
-                {
-                    graphics.DrawIcon(icon, new Rectangle(2, 2, 60, 60));
-                }
-                finally
-                {
-                    if (disposeIcon && icon != null)
-                    {
-                        icon.Dispose();
-                    }
-                }
+                DrawResultIcon(graphics, result);
 
                 if (result.IsRunning)
                 {
@@ -2426,23 +1748,6 @@ namespace TokeIME
             }
         }
 
-        private static void AddFullDriveApplications(Dictionary<string, SearchResult> candidates, string query)
-        {
-            List<SearchResult> index = GetFullDriveIndexSnapshot();
-            if (index == null)
-            {
-                return;
-            }
-
-            foreach (SearchResult indexedResult in index)
-            {
-                if (GetMatchScore(indexedResult, query) >= 0)
-                {
-                    AddIndexedCandidate(candidates, indexedResult);
-                }
-            }
-        }
-
         private static void AddIndexedCandidate(Dictionary<string, SearchResult> candidates, SearchResult indexedResult)
         {
             if (indexedResult == null || string.IsNullOrWhiteSpace(indexedResult.ExecutablePath))
@@ -2454,6 +1759,11 @@ namespace TokeIME
             if (candidates.TryGetValue(indexedResult.ExecutablePath, out existing))
             {
                 existing.IsRunning = existing.IsRunning || indexedResult.IsRunning;
+                if (string.IsNullOrWhiteSpace(existing.IconPath) && !string.IsNullOrWhiteSpace(indexedResult.IconPath))
+                {
+                    existing.IconPath = indexedResult.IconPath;
+                    existing.IconIndex = indexedResult.IconIndex;
+                }
                 if (indexedResult.Aliases != null)
                 {
                     foreach (string alias in indexedResult.Aliases)
@@ -2470,6 +1780,8 @@ namespace TokeIME
             copy.ProcessName = indexedResult.ProcessName;
             copy.Source = indexedResult.Source;
             copy.IsRunning = indexedResult.IsRunning;
+            copy.IconPath = indexedResult.IconPath;
+            copy.IconIndex = indexedResult.IconIndex;
             if (indexedResult.Aliases != null)
             {
                 foreach (string alias in indexedResult.Aliases)
@@ -2483,7 +1795,9 @@ namespace TokeIME
         private static void TryResolveShortcutFromIndex(
             Dictionary<string, SearchResult> candidates,
             string shortcutPath,
-            string source)
+            string source,
+            string iconPath = null,
+            int iconIndex = 0)
         {
             string shortcutName = Path.GetFileNameWithoutExtension(shortcutPath);
             if (string.IsNullOrWhiteSpace(shortcutName))
@@ -2506,7 +1820,7 @@ namespace TokeIME
             if (bestStoreApplication != null && bestStoreScore >= 30)
             {
                 AddIndexedCandidate(candidates, bestStoreApplication);
-                AddCandidate(candidates, shortcutName, bestStoreApplication.ExecutablePath, source, false);
+                AddCandidate(candidates, shortcutName, bestStoreApplication.ExecutablePath, source, false, false, iconPath, iconIndex);
                 return;
             }
 
@@ -2517,7 +1831,7 @@ namespace TokeIME
             string aliasPath = Path.Combine(aliasDirectory, shortcutName + ".exe");
             if (IsExecutablePath(aliasPath))
             {
-                AddCandidate(candidates, shortcutName, aliasPath, source, false);
+                AddCandidate(candidates, shortcutName, aliasPath, source, false, false, iconPath, iconIndex);
                 return;
             }
 
@@ -2547,7 +1861,7 @@ namespace TokeIME
             }
 
             AddIndexedCandidate(candidates, best);
-            AddCandidate(candidates, shortcutName, best.ExecutablePath, source, false);
+            AddCandidate(candidates, shortcutName, best.ExecutablePath, source, false, false, iconPath, iconIndex);
         }
 
         private static string GetCompactSearchText(string normalizedValue)
@@ -2698,76 +2012,6 @@ namespace TokeIME
             return false;
         }
 
-        private static bool IsExcludedBackgroundProcessPath(string executablePath)
-        {
-            string windowsDirectory = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
-            if (IsPathWithinDirectory(executablePath, windowsDirectory))
-            {
-                return true;
-            }
-
-            string[] programDirectories = new string[]
-            {
-                Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
-                Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86)
-            };
-            foreach (string programDirectory in programDirectories)
-            {
-                if (!string.IsNullOrWhiteSpace(programDirectory) &&
-                    IsPathWithinDirectory(executablePath, Path.Combine(programDirectory, "WindowsApps")))
-                {
-                    return true;
-                }
-            }
-
-            string normalizedPath = executablePath.ToLowerInvariant();
-            string[] excludedFragments = new string[]
-            {
-                @"\openai\codex\bin\", @"\openai\codex\runtimes\",
-                @"\.cache\codex-runtimes\", @"\node_modules\", @"\appdata\local\temp\"
-            };
-            foreach (string fragment in excludedFragments)
-            {
-                if (normalizedPath.IndexOf(fragment, StringComparison.Ordinal) >= 0)
-                {
-                    return true;
-                }
-            }
-            return false;
-        }
-
-        private static bool IsPathWithinDirectory(string path, string directory)
-        {
-            if (string.IsNullOrWhiteSpace(path) || string.IsNullOrWhiteSpace(directory))
-            {
-                return false;
-            }
-
-            try
-            {
-                string fullPath = Path.GetFullPath(path).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-                string fullDirectory = Path.GetFullPath(directory).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-                return string.Equals(fullPath, fullDirectory, StringComparison.OrdinalIgnoreCase) ||
-                    fullPath.StartsWith(fullDirectory + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
-            }
-            catch
-            {
-                return false;
-            }
-        }
-
-        private static void AddWindowsStoreApplications(Dictionary<string, SearchResult> candidates, string query)
-        {
-            List<SearchResult> applications = GetWindowsStoreApplications();
-            foreach (SearchResult application in applications)
-            {
-                if (GetMatchScore(application, query) >= 0)
-                {
-                    AddIndexedCandidate(candidates, application);
-                }
-            }
-        }
-
         private static List<SearchResult> GetWindowsStoreApplications()
         {
             lock (WindowsStoreIndexLock)
@@ -2784,6 +2028,105 @@ namespace TokeIME
                 _windowsStoreApplications = applications;
                 return _windowsStoreApplications;
             }
+        }
+
+        private static string FindWindowsStoreLogoPath(string packageDirectory, XmlNode visualElement)
+        {
+            if (string.IsNullOrWhiteSpace(packageDirectory) || visualElement == null || visualElement.Attributes == null)
+            {
+                return null;
+            }
+
+            string[] attributeNames = new string[]
+            {
+                "Square44x44Logo", "Square150x150Logo", "Square71x71Logo", "Square310x310Logo", "Logo"
+            };
+            foreach (string attributeName in attributeNames)
+            {
+                XmlAttribute attribute = visualElement.Attributes[attributeName];
+                if (attribute == null || string.IsNullOrWhiteSpace(attribute.Value))
+                {
+                    continue;
+                }
+
+                string logoPath;
+                string directory;
+                string baseName;
+                try
+                {
+                    logoPath = Path.Combine(
+                        packageDirectory,
+                        attribute.Value.Replace('/', Path.DirectorySeparatorChar).Replace('\\', Path.DirectorySeparatorChar));
+                    directory = Path.GetDirectoryName(logoPath);
+                    baseName = Path.GetFileNameWithoutExtension(logoPath);
+                }
+                catch
+                {
+                    continue;
+                }
+
+                string bestPath = null;
+                int bestScore = -1;
+                try
+                {
+                    if (File.Exists(logoPath))
+                    {
+                        bestPath = logoPath;
+                        bestScore = 0;
+                    }
+                    if (!string.IsNullOrWhiteSpace(directory) && Directory.Exists(directory))
+                    {
+                        foreach (string candidate in Directory.GetFiles(directory, baseName + ".targetsize-*.png"))
+                        {
+                            string nameWithoutExtension = Path.GetFileNameWithoutExtension(candidate);
+                            if (nameWithoutExtension.IndexOf("contrast-", StringComparison.OrdinalIgnoreCase) >= 0)
+                            {
+                                continue;
+                            }
+
+                            int size = 0;
+                            const string marker = ".targetsize-";
+                            int markerIndex = nameWithoutExtension.IndexOf(marker, StringComparison.OrdinalIgnoreCase);
+                            if (markerIndex >= 0)
+                            {
+                                int digitsStart = markerIndex + marker.Length;
+                                int digitsEnd = digitsStart;
+                                while (digitsEnd < nameWithoutExtension.Length && char.IsDigit(nameWithoutExtension[digitsEnd]))
+                                {
+                                    digitsEnd++;
+                                }
+                                int.TryParse(nameWithoutExtension.Substring(digitsStart, digitsEnd - digitsStart), out size);
+                            }
+                            if (size <= 0)
+                            {
+                                continue;
+                            }
+
+                            int score = size >= 64 ? 1000 - Math.Min(size, 512) : size;
+                            if (nameWithoutExtension.IndexOf("altform-unplated", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                                nameWithoutExtension.IndexOf("altform-lightunplated", StringComparison.OrdinalIgnoreCase) >= 0)
+                            {
+                                score += 2000;
+                            }
+                            if (score > bestScore)
+                            {
+                                bestScore = score;
+                                bestPath = candidate;
+                            }
+                        }
+                    }
+                }
+                catch
+                {
+                }
+
+                if (bestPath != null)
+                {
+                    return bestPath;
+                }
+            }
+
+            return null;
         }
 
         private static List<SearchResult> BuildWindowsStoreApplications()
@@ -2985,6 +2328,7 @@ namespace TokeIME
                         result.DisplayName = finalDisplayName;
                         result.ExecutablePath = executablePath;
                         result.ProcessName = Path.GetFileName(executablePath);
+                        result.IconPath = FindWindowsStoreLogoPath(packageDirectory, visualElement);
                         result.Source = "Windows Apps";
                         result.IsRunning = false;
                         result.AddAlias(itemName);
@@ -3334,6 +2678,8 @@ namespace TokeIME
 
             public string DisplayName { get; set; }
             public string ExecutablePath { get; set; }
+            public string IconPath { get; set; }
+            public int IconIndex { get; set; }
             public string ProcessName { get; set; }
             public string Source { get; set; }
             public bool IsRunning { get; set; }
